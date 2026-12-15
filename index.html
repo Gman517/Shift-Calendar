@@ -25,6 +25,10 @@
     --trim: #f2d21b;
     --trim-dark: #1b2127;
     --focus: #1b64d6;
+    --hol: #f2d21b;
+    --hol-fg: #1b2127;
+    --pay: #1e7a3c;
+    --pay-fg: #ffffff;
     --font-display: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", Arial, sans-serif;
     --font-body: "Barlow", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
@@ -237,6 +241,25 @@
     line-height: 1;
   }
   .day.today { box-shadow: inset 0 0 0 3px var(--fg); }
+  .day.holiday { background: var(--hol); color: var(--hol-fg); font-weight: 700; }
+  .day.holiday.on { border: 3px solid var(--on); }
+  .day.holiday.extra::before { color: var(--on); }
+  .day.holiday.on .dot { background: var(--focus); }
+  .day.holiday.today { box-shadow: inset 0 0 0 3px var(--hol-fg); }
+  .pay {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: var(--pay);
+    color: var(--pay-fg);
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 15px;
+    text-align: center;
+  }
   .day.sel { outline: 3px solid var(--focus); outline-offset: 2px; }
   .dot {
     position: absolute;
@@ -258,6 +281,8 @@
   .legend i.rel { background: var(--surface); border: 2px dashed var(--on); }
   .legend i.t { background: transparent; box-shadow: inset 0 0 0 2px var(--fg); }
   .legend i.ev { width: 8px; height: 8px; border-radius: 50%; background: var(--focus); }
+  .legend i.hol { background: var(--hol); }
+  .legend i.pd { width: 14px; height: 14px; border-radius: 50%; background: var(--pay); color: var(--pay-fg); font-size: 0.65rem; font-weight: 700; line-height: 14px; text-align: center; font-style: normal; }
 
   /* Day panel */
   .day-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -365,6 +390,8 @@
       <span><i class="ex"></i>Extra shift</span>
       <span><i class="rel"></i>Shift off</span>
       <span><i class="ev"></i>Event</span>
+      <span><i class="hol"></i>Federal holiday</span>
+      <span><i class="pd">$</i>Payday</span>
       <span><i class="t"></i>Today</span>
     </div>
   </section>
@@ -495,6 +522,8 @@
       released: base && hasOff && !hasExtra,
       on: hasExtra || (base && !hasOff),
       hasEvent: hasEvent,
+      holiday: holidayName(n),
+      payday: isPayday(n),
       list: list
     };
   }
@@ -503,6 +532,54 @@
     return null;
   }
   function inDays(k) { return k === 0 ? "Today" : k === 1 ? "Tomorrow" : "in " + k + " days"; }
+
+  /* Federal holidays (worked out from the rules) and payday (every 14 days from Dec 24, 2026) */
+  var PAY_START = dayNum(2026, 11, 24);
+  function dow(n) { return mod(n + 4, 7); }
+  function nthWeekday(y, m, wd, k) {
+    var first = dayNum(y, m, 1);
+    return first + mod(wd - dow(first), 7) + 7 * (k - 1);
+  }
+  function lastWeekday(y, m, wd) {
+    var last = dayNum(y, m + 1, 1) - 1;
+    return last - mod(dow(last) - wd, 7);
+  }
+  var holCache = {}, holYears = {};
+  function addHolidays(y) {
+    if (holYears[y]) return;
+    holYears[y] = true;
+    var list = [
+      ["New Year's Day", dayNum(y, 0, 1), true],
+      ["Martin Luther King Jr. Day", nthWeekday(y, 0, 1, 3)],
+      ["Presidents Day", nthWeekday(y, 1, 1, 3)],
+      ["Memorial Day", lastWeekday(y, 4, 1)],
+      ["Juneteenth", dayNum(y, 5, 19), true],
+      ["Independence Day", dayNum(y, 6, 4), true],
+      ["Labor Day", nthWeekday(y, 8, 1, 1)],
+      ["Columbus Day", nthWeekday(y, 9, 1, 2)],
+      ["Veterans Day", dayNum(y, 10, 11), true],
+      ["Thanksgiving", nthWeekday(y, 10, 4, 4)],
+      ["Christmas Day", dayNum(y, 11, 25), true]
+    ];
+    list.forEach(function (h) {
+      var key = iso(h[1]);
+      if (!holCache[key]) holCache[key] = h[0];
+      if (h[2]) {
+        var w = dow(h[1]);
+        var obs = w === 6 ? h[1] - 1 : w === 0 ? h[1] + 1 : null;
+        if (obs != null) {
+          var ok = iso(obs);
+          if (!holCache[ok]) holCache[ok] = h[0] + " (observed)";
+        }
+      }
+    });
+  }
+  function holidayName(n) {
+    var y = fromNum(n).y;
+    addHolidays(y - 1); addHolidays(y); addHolidays(y + 1);
+    return holCache[iso(n)] || "";
+  }
+  function isPayday(n) { return n >= PAY_START && mod(n - PAY_START, 14) === 0; }
 
   function renderHero() {
     var host = $("hero");
@@ -517,6 +594,9 @@
       else sub = "Next shift <strong>" + inDays(k).toLowerCase() + "</strong>, " + fmt(nx, { weekday: "long", month: "short", day: "numeric" }) + ".";
     }
     var note = e.extra ? "Extra shift today." : e.released ? "Your regular shift today is marked off." : "";
+    var tags = [];
+    if (e.holiday) tags.push("Federal holiday: " + e.holiday);
+    if (e.payday) tags.push("Payday");
     host.className = "hero " + (on ? "on" : "off");
     host.innerHTML =
       '<div class="trim" aria-hidden="true"></div>' +
@@ -524,6 +604,7 @@
       '<div class="date">' + fmt(todayN, { weekday: "long", month: "long", day: "numeric" }) + '</div>' +
       '<p class="status">' + (on ? "On duty" : "Off") + '</p>' +
       (note ? '<p class="note">' + note + '</p>' : '') +
+      (tags.length ? '<p class="note">' + tags.join(" · ") + '</p>' : '') +
       '<p class="sub">' + sub + '</p>' +
       '</div>';
     var evs = e.list.filter(function (x) { return x.type === "event"; });
@@ -566,14 +647,15 @@
     for (var d = 1; d <= days; d++) {
       var n = dayNum(view.y, view.m, d);
       var e = eff(n);
-      var cls = "day" + (e.on ? " on" : "") + (e.extra ? " extra" : "") + (e.released ? " released" : "") +
+      var cls = "day" + (e.on ? " on" : "") + (e.extra ? " extra" : "") + (e.released ? " released" : "") + (e.holiday ? " holiday" : "") +
         (n === todayN ? " today" : "") + (n === selected ? " sel" : "");
       var status = e.extra ? "extra shift" : e.released ? "regular shift marked off" : e.on ? "on shift" : "off";
       var evCount = e.list.filter(function (x) { return x.type === "event"; }).length;
       var label = fmt(n, { weekday: "long", month: "long", day: "numeric" }) + ", " + status +
-        (evCount ? ", " + evCount + (evCount === 1 ? " event" : " events") : "") + (n === todayN ? ", today" : "");
+        (evCount ? ", " + evCount + (evCount === 1 ? " event" : " events") : "") +
+        (e.holiday ? ", federal holiday: " + e.holiday : "") + (e.payday ? ", payday" : "") + (n === todayN ? ", today" : "");
       html += '<button type="button" class="' + cls + '" data-n="' + n + '" aria-label="' + label + '" aria-pressed="' + (n === selected) + '">' +
-        d + (e.hasEvent ? '<i class="dot" aria-hidden="true"></i>' : "") + "</button>";
+        d + (e.payday ? '<span class="pay" aria-hidden="true">$</span>' : "") + (e.hasEvent ? '<i class="dot" aria-hidden="true"></i>' : "") + "</button>";
     }
     grid.innerHTML = html;
     if (keep) { var again = grid.querySelector('[data-n="' + keep + '"]'); if (again) again.focus(); }
@@ -588,7 +670,17 @@
 
     var ul = $("day-list");
     ul.textContent = "";
-    if (!e.list.length) ul.appendChild(el("li", "empty", "Nothing added for this day."));
+    var info = [];
+    if (e.holiday) info.push([e.holiday, "Federal holiday"]);
+    if (e.payday) info.push(["Payday", "Every other Thursday"]);
+    info.forEach(function (p) {
+      var li = el("li");
+      var d = el("span", "d", p[0]);
+      d.appendChild(el("small", null, p[1]));
+      li.appendChild(d);
+      ul.appendChild(li);
+    });
+    if (!e.list.length && !info.length) ul.appendChild(el("li", "empty", "Nothing added for this day."));
     e.list.forEach(function (x) {
       var li = el("li");
       var d = el("span", "d", x.title);
